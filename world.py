@@ -22,6 +22,8 @@ BROWN = "\033[38;5;130m"
 WHITE = "\033[97m"
 GRAY = "\033[90m"
 YELLOW = "\033[38;5;226m"
+GR = GRAY
+OR = ORANGE
 
 GEO_URLS = [
     "https://raw.githubusercontent.com/nvkelso/"
