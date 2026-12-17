@@ -1,201 +1,156 @@
 
 
-import os, sys, time, math, json, shutil, urllib.request
+import os
+import sys
+import json
+import math
+import time
+import shutil
+import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
-# ============================================================
-# WORLD MAP 5.0
-# EARTH INTELLIGENCE SYSTEM
-# Accurate geography / spherical projection / live monitoring
-# ============================================================
+# =====================================================
+# WORLD MAP 6.0 - EARTH INTELLIGENCE
+# All color identifiers use C_ prefix.
+# No OR or GR variables exist in this program.
+# =====================================================
 
-R = "\033[0m"
-B = "\033[1m"
-CY = "\033[38;5;51m"
-BLUE = "\033[38;5;39m"
-DEEP = "\033[38;5;17m"
-DARK = "\033[38;5;18m"
-GREEN = "\033[38;5;70m"
-LIGHT = "\033[38;5;120m"
-ORANGE = "\033[38;5;208m"
-BROWN = "\033[38;5;130m"
-WHITE = "\033[97m"
-GRAY = "\033[90m"
-YELLOW = "\033[38;5;226m"
-GR = GRAY
-OR = ORANGE
+RESET = "\033[0m"
+BOLD = "\033[1m"
 
-GEO_URLS = [
-    "https://raw.githubusercontent.com/nvkelso/"
-    "natural-earth-vector/master/geojson/"
-    "ne_50m_admin_0_countries.geojson",
-
-    "https://raw.githubusercontent.com/nvkelso/"
-    "natural-earth-vector/master/geojson/"
-    "ne_110m_admin_0_countries.geojson"
-]
+C_CYAN = "\033[38;5;51m"
+C_BLUE = "\033[38;5;39m"
+C_DEEP = "\033[38;5;17m"
+C_GREEN = "\033[38;5;70m"
+C_LIGHT = "\033[38;5;120m"
+C_ORANGE = "\033[38;5;208m"
+C_BROWN = "\033[38;5;130m"
+C_WHITE = "\033[97m"
+C_GRAY = "\033[90m"
+C_YELLOW = "\033[38;5;226m"
 
 GEO_FILE = "world_countries.geojson"
 
+GEO_URL = (
+    "https://raw.githubusercontent.com/nvkelso/"
+    "natural-earth-vector/master/geojson/"
+    "ne_110m_admin_0_countries.geojson"
+)
+
+shapes = []
 fires = []
 quakes = []
 floods = []
-shapes = []
 errors = []
 
-last_update = "WAITING"
 rotation = 0.0
+last_update = "WAITING"
 
-# ============================================================
+
+# =====================================================
 # NETWORK
-# ============================================================
+# =====================================================
 
-def fetch(url, timeout=20):
-    req = urllib.request.Request(
+def download(url, timeout=20):
+    request = urllib.request.Request(
         url,
-        headers={"User-Agent": "WorldMap-EarthMonitor/5.0"}
+        headers={"User-Agent": "WorldMap6-iSH"}
     )
-    with urllib.request.urlopen(req, timeout=timeout) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.read()
 
-# ============================================================
-# REAL WORLD GEOGRAPHY
-# ============================================================
 
-def load_geography():
+# =====================================================
+# GEOGRAPHY
+# =====================================================
+
+def load_world():
     global shapes
 
     if not os.path.exists(GEO_FILE):
-        print(CY + "DOWNLOADING HIGH-DETAIL WORLD GEOGRAPHY..." + R)
+        print(C_CYAN + "DOWNLOADING EARTH GEOGRAPHY..." + RESET)
 
-        downloaded = False
+        raw = download(GEO_URL, 45)
 
-        for url in GEO_URLS:
-            try:
-                raw = fetch(url, 45)
+        with open(GEO_FILE, "wb") as file:
+            file.write(raw)
 
-                # Validate before saving
-                data = json.loads(raw)
-
-                if not data.get("features"):
-                    continue
-
-                with open(GEO_FILE, "wb") as f:
-                    f.write(raw)
-
-                downloaded = True
-                break
-
-            except Exception:
-                continue
-
-        if not downloaded:
-            raise RuntimeError("Unable to download geographic database")
-
-    with open(GEO_FILE, encoding="utf-8") as f:
-        data = json.load(f)
+    with open(GEO_FILE, encoding="utf-8") as file:
+        data = json.load(file)
 
     shapes = []
 
-    for feature in data.get("features", []):
+    for feature in data["features"]:
         geometry = feature.get("geometry")
 
         if not geometry:
             continue
 
-        kind = geometry.get("type")
-        coords = geometry.get("coordinates", [])
+        if geometry["type"] == "Polygon":
+            polygons = [geometry["coordinates"]]
 
-        if kind == "Polygon":
-            polygons = [coords]
-        elif kind == "MultiPolygon":
-            polygons = coords
+        elif geometry["type"] == "MultiPolygon":
+            polygons = geometry["coordinates"]
+
         else:
             continue
 
         for polygon in polygons:
-            if not polygon or not polygon[0]:
-                continue
-
-            outer = polygon[0]
-
-            xs = [p[0] for p in outer]
-            ys = [p[1] for p in outer]
-
-            shapes.append({
-                "rings": polygon,
-                "minx": min(xs),
-                "maxx": max(xs),
-                "miny": min(ys),
-                "maxy": max(ys)
-            })
+            if polygon and polygon[0]:
+                shapes.append(polygon)
 
     if not shapes:
-        raise RuntimeError("Geographic database is empty")
+        raise RuntimeError("No geographic boundaries loaded")
 
-# ============================================================
-# POINT IN POLYGON
-# ============================================================
+    print(C_LIGHT + "EARTH GEOGRAPHY READY" + RESET)
 
-def in_ring(lon, lat, ring):
+
+def point_in_ring(lon, lat, ring):
     inside = False
     j = len(ring) - 1
 
     for i in range(len(ring)):
-        x1 = ((ring[i][0] - lon + 180) % 360) - 180
-        y1 = ring[i][1]
+        x1, y1 = ring[i][0], ring[i][1]
+        x2, y2 = ring[j][0], ring[j][1]
 
-        x2 = ((ring[j][0] - lon + 180) % 360) - 180
-        y2 = ring[j][1]
+        # Handle longitude crossing at the date line.
+        x1 = lon + ((x1 - lon + 180) % 360 - 180)
+        x2 = lon + ((x2 - lon + 180) % 360 - 180)
 
         if (y1 > lat) != (y2 > lat):
-            cross = x1 + (x2 - x1) * (lat-y1) / (
+            cross = x1 + (x2-x1) * (lat-y1) / (
                 y2-y1 + 1e-12
             )
 
-            if cross > 0:
+            if cross > lon:
                 inside = not inside
 
         j = i
 
     return inside
 
-def land_id(lon, lat):
-    for index, shape in enumerate(shapes):
-        if lat < shape["miny"] or lat > shape["maxy"]:
+
+def is_land(lon, lat):
+    for polygon in shapes:
+        if not point_in_ring(lon, lat, polygon[0]):
             continue
 
-        # Skip polygons that cannot contain this longitude.
-        if (
-            lon < shape["minx"] - 1 and
-            lon > shape["maxx"] + 1
+        # Exclude holes such as inland lakes.
+        if any(
+            point_in_ring(lon, lat, hole)
+            for hole in polygon[1:]
         ):
             continue
 
-        rings = shape["rings"]
+        return True
 
-        if not in_ring(lon, lat, rings[0]):
-            continue
+    return False
 
-        # Inland holes are not land.
-        hole = False
 
-        for ring in rings[1:]:
-            if in_ring(lon, lat, ring):
-                hole = True
-                break
-
-        if not hole:
-            return index
-
-    return -1
-
-def is_land(lon, lat):
-    return land_id(lon, lat) >= 0
-
-# ============================================================
-# NASA WILDFIRES
-# ============================================================
+# =====================================================
+# WILDFIRE DATA - NASA EONET
+# =====================================================
 
 def get_fires():
     try:
@@ -204,53 +159,37 @@ def get_fires():
             "?category=wildfires&status=open&limit=100"
         )
 
-        data = json.loads(fetch(url))
+        data = json.loads(download(url))
         result = []
 
         for event in data.get("events", []):
-            for geo in event.get("geometry", []):
-                coords = geo.get("coordinates", [])
-                kind = geo.get("type")
+            for geometry in event.get("geometry", []):
+                coords = geometry.get("coordinates", [])
 
-                point = None
+                if geometry.get("type") != "Point":
+                    continue
 
-                if kind == "Point":
-                    point = coords
+                if len(coords) < 2:
+                    continue
 
-                elif kind == "Polygon" and coords:
-                    ring = coords[0]
-                    if ring:
-                        point = [
-                            sum(p[0] for p in ring) / len(ring),
-                            sum(p[1] for p in ring) / len(ring)
-                        ]
+                lon = float(coords[0])
+                lat = float(coords[1])
 
-                elif kind == "MultiPolygon" and coords:
-                    ring = coords[0][0]
-                    if ring:
-                        point = [
-                            sum(p[0] for p in ring) / len(ring),
-                            sum(p[1] for p in ring) / len(ring)
-                        ]
+                if is_land(lon, lat):
+                    result.append((lon, lat))
 
-                if point and len(point) >= 2:
-                    lon, lat = float(point[0]), float(point[1])
-
-                    # Reject ocean locations.
-                    if is_land(lon, lat):
-                        result.append((lon, lat))
-
-                    break
+                break
 
         return result
 
     except Exception:
-        errors.append("NASA WILDFIRE FEED UNAVAILABLE")
+        errors.append("NASA FIRE FEED UNAVAILABLE")
         return []
 
-# ============================================================
-# USGS EARTHQUAKES
-# ============================================================
+
+# =====================================================
+# EARTHQUAKE DATA - USGS
+# =====================================================
 
 def get_quakes():
     try:
@@ -259,35 +198,34 @@ def get_quakes():
             "v1.0/summary/all_day.geojson"
         )
 
-        data = json.loads(fetch(url))
+        data = json.loads(download(url))
         result = []
 
         for feature in data.get("features", []):
             coords = feature["geometry"]["coordinates"]
-            props = feature["properties"]
+            magnitude = feature["properties"].get("mag") or 0
 
             result.append((
                 float(coords[0]),
                 float(coords[1]),
-                float(props.get("mag") or 0)
+                float(magnitude)
             ))
 
         return result
 
     except Exception:
-        errors.append("USGS EARTHQUAKE FEED UNAVAILABLE")
+        errors.append("USGS FEED UNAVAILABLE")
         return []
 
-# ============================================================
-# GDACS FLOOD ALERTS
-# ============================================================
+
+# =====================================================
+# FLOOD DATA - GDACS
+# =====================================================
 
 def get_floods():
     try:
-        import xml.etree.ElementTree as ET
-
         root = ET.fromstring(
-            fetch("https://www.gdacs.org/xml/rss.xml")
+            download("https://www.gdacs.org/xml/rss.xml")
         )
 
         result = []
@@ -300,11 +238,11 @@ def get_floods():
 
             for child in item:
                 if child.tag.endswith("point") and child.text:
-                    parts = child.text.split()
+                    values = child.text.split()
 
-                    if len(parts) >= 2:
-                        lat = float(parts[0])
-                        lon = float(parts[1])
+                    if len(values) >= 2:
+                        lat = float(values[0])
+                        lon = float(values[1])
                         result.append((lon, lat))
 
                     break
@@ -315,11 +253,12 @@ def get_floods():
         errors.append("GDACS FLOOD FEED UNAVAILABLE")
         return []
 
-# ============================================================
-# REFRESH MONITORING DATA
-# ============================================================
 
-def update_data():
+# =====================================================
+# DATA REFRESH
+# =====================================================
+
+def refresh_data():
     global fires, quakes, floods, errors, last_update
 
     errors = []
@@ -332,230 +271,226 @@ def update_data():
         "%H:%M:%S UTC"
     )
 
-# ============================================================
-# SPHERICAL PROJECTION
-# ============================================================
 
-def project(lon, lat, w, h):
-    rx = (w - 2) / 2
-    ry = (h - 2) / 2
+# =====================================================
+# SPHERICAL EARTH PROJECTION
+# =====================================================
 
-    lon = math.radians(lon - rotation)
-    lat = math.radians(lat)
+def project(lon, lat, width, height):
+    radius_x = (width - 2) / 2
+    radius_y = (height - 2) / 2
 
-    x = math.cos(lat) * math.sin(lon)
-    y = math.sin(lat)
-    z = math.cos(lat) * math.cos(lon)
+    longitude = math.radians(lon - rotation)
+    latitude = math.radians(lat)
+
+    x = math.cos(latitude) * math.sin(longitude)
+    y = math.sin(latitude)
+    z = math.cos(latitude) * math.cos(longitude)
 
     if z <= 0:
         return None
 
-    px = round((w-1)/2 + x*rx)
-    py = round((h-1)/2 - y*ry)
+    px = round((width - 1) / 2 + x * radius_x)
+    py = round((height - 1) / 2 - y * radius_y)
 
     return px, py
 
-# ============================================================
-# DETAILED EARTH RENDERER
-# ============================================================
 
-def render_globe(w, h):
-    rx = (w-2)/2
-    ry = (h-2)/2
+# =====================================================
+# EARTH RENDERER
+# =====================================================
 
-    grid = [[(" ", R) for _ in range(w)] for _ in range(h)]
+def render_earth(width, height):
+    rx = (width - 2) / 2
+    ry = (height - 2) / 2
 
-    land_grid = [
-        [-1 for _ in range(w)] for _ in range(h)
+    grid = [
+        [(" ", RESET) for _ in range(width)]
+        for _ in range(height)
     ]
 
-    for py in range(h):
-        for px in range(w):
+    land_grid = [
+        [False for _ in range(width)]
+        for _ in range(height)
+    ]
 
-            nx = (px-(w-1)/2)/rx
-            ny = ((h-1)/2-py)/ry
+    for y in range(height):
+        for x in range(width):
 
-            d = nx*nx + ny*ny
+            nx = (x - (width-1)/2) / rx
+            ny = ((height-1)/2 - y) / ry
 
-            if d > 1:
+            distance = nx*nx + ny*ny
+
+            if distance > 1:
                 continue
 
-            z = math.sqrt(max(0, 1-d))
+            z = math.sqrt(1-distance)
 
             lat = math.degrees(math.asin(ny))
-            lon = math.degrees(math.atan2(nx, z))
+            lon = math.degrees(math.atan2(nx,z))
             lon = ((lon + rotation + 180) % 360) - 180
 
-            country = land_id(lon, lat)
-            land = country >= 0
+            land = is_land(lon, lat)
+            light = 0.25 + 0.75*z
 
-            # Simulated sunlight and depth
-            light = max(0, min(1, 0.25 + 0.75*z))
-
-            # Terrain texture
-            texture = (
-                math.sin(math.radians(lon*3.5)) *
-                math.cos(math.radians(lat*4.5))
+            terrain = (
+                math.sin(math.radians(lon*4)) *
+                math.cos(math.radians(lat*5))
             )
 
             if land:
-                land_grid[py][px] = country
+                land_grid[y][x] = True
 
-                if light > 0.75:
-                    color = LIGHT
+                if light > 0.7:
+                    color = C_LIGHT
                 elif light > 0.35:
-                    color = GREEN
+                    color = C_GREEN
                 else:
                     color = "\033[38;5;22m"
 
-                if texture > 0.35:
-                    char = "▓"
-                elif texture > -0.25:
-                    char = "▒"
-                else:
-                    char = "░"
+                char = "▓" if terrain > 0 else "▒"
 
             else:
-                if light > 0.70:
-                    color = BLUE
+                if light > 0.65:
+                    color = C_BLUE
                     char = "~"
                 elif light > 0.35:
-                    color = DEEP
+                    color = C_DEEP
                     char = "·"
                 else:
-                    color = DARK
+                    color = "\033[38;5;16m"
                     char = "."
 
-            # Latitude lines
+            # Geographic grid
             if abs(lat / 30 - round(lat / 30)) < 0.025:
                 char = "·"
-                color = CY
+                color = C_CYAN
 
-            # Longitude lines
-            if abs((lon+180) % 30 - 15) < 0.4:
+            if abs((lon + 180) % 30 - 15) < 0.35:
                 char = "·"
-                color = CY
+                color = C_CYAN
 
-            # Equator
-            if abs(lat) < 0.9:
-                char = "─"
-                color = CY
-
-            # Spherical edge
+            # Sphere edge
             if z < 0.10:
                 char = "░"
-                color = CY
+                color = C_CYAN
 
-            grid[py][px] = (char, color)
+            grid[y][x] = (char, color)
 
-    # Country boundaries: neighboring geographic regions.
-    for py in range(1, h-1):
-        for px in range(1, w-1):
-            current = land_grid[py][px]
+    # Country borders approximated from neighboring land cells.
+    for y in range(1, height-1):
+        for x in range(1, width-1):
 
-            if current < 0:
+            if not land_grid[y][x]:
                 continue
 
             neighbors = [
-                land_grid[py][px-1],
-                land_grid[py][px+1],
-                land_grid[py-1][px],
-                land_grid[py+1][px]
+                land_grid[y][x-1],
+                land_grid[y][x+1],
+                land_grid[y-1][x],
+                land_grid[y+1][x]
             ]
 
-            if any(n >= 0 and n != current for n in neighbors):
-                grid[py][px] = ("·", CY)
+            if not all(neighbors):
+                grid[y][x] = ("·", C_CYAN)
 
-    # Geographic event markers
-    def mark(lon, lat, symbol, color):
-        pos = project(lon, lat, w, h)
+    # Event markers
+    def marker(lon, lat, symbol, color):
+        point = project(lon, lat, width, height)
 
-        if pos:
-            x, y = pos
+        if point is None:
+            return
 
-            if 0 <= x < w and 0 <= y < h:
-                grid[y][x] = (symbol, color)
+        x, y = point
+
+        if 0 <= x < width and 0 <= y < height:
+            grid[y][x] = (symbol, color)
 
     for lon, lat in floods:
-        mark(lon, lat, "■", CY)
+        marker(lon, lat, "■", C_CYAN)
 
-    for lon, lat, mag in quakes:
-        mark(lon, lat, "◆", BROWN)
+    for lon, lat, magnitude in quakes:
+        marker(lon, lat, "◆", C_BROWN)
 
     for lon, lat in fires:
-        mark(lon, lat, "▲", ORANGE)
+        marker(lon, lat, "▲", C_ORANGE)
 
     return [
-        "".join(color+char for char, color in row) + R
+        "".join(color + char for char, color in row) + RESET
         for row in grid
     ]
 
-# ============================================================
+
+# =====================================================
 # DASHBOARD
-# ============================================================
+# =====================================================
 
-def build_screen():
-    size = shutil.get_terminal_size((40, 30))
+def build_dashboard():
+    terminal = shutil.get_terminal_size((40, 30))
 
-    w = max(24, min(40, size.columns-2))
-    h = max(12, min((w-2)//2, size.lines-15))
+    width = max(24, min(38, terminal.columns-2))
+    height = max(12, min(width//2, terminal.lines-15))
 
     lines = [
-        CY+B+" WORLD MAP // EARTH INTELLIGENCE"+R,
-        GR+" GLOBAL MONITORING SYSTEM 5.0"+R,
+        C_CYAN + BOLD + " WORLD MAP 6.0" + RESET,
+        C_GRAY + " EARTH INTELLIGENCE SYSTEM" + RESET,
         "",
-        WH+"       PLANET EARTH"+R,
+        C_WHITE + "       PLANET EARTH" + RESET,
         ""
     ]
 
-    lines.extend(render_globe(w, h))
+    lines.extend(render_earth(width, height))
 
     lines.extend([
         "",
-        CY+"--------------------------------"+R,
-        OR+B+f" ▲ WILDFIRES:     {len(fires)}"+R,
-        BROWN+B+f" ◆ EARTHQUAKES:   {len(quakes)}"+R,
-        CY+B+f" ■ FLOOD ALERTS:  {len(floods)}"+R,
+        C_CYAN + "------------------------------" + RESET,
+        C_ORANGE + f" ▲ ACTIVE FIRES: {len(fires)}" + RESET,
+        C_BROWN + f" ◆ EARTHQUAKES: {len(quakes)}" + RESET,
+        C_CYAN + f" ■ FLOOD ALERTS: {len(floods)}" + RESET,
         "",
-        LIGHT+" ▓ LAND / TERRAIN"+R,
-        BLUE+" ~ OCEANS / WATER"+R,
-        ORANGE+" ▲ WILDFIRES"+R,
-        BROWN+" ◆ EARTHQUAKES"+R,
-        CY+" ■ FLOOD ALERTS"+R,
-        CY+"--------------------------------"+R,
-        WH+" UTC: "+datetime.now(timezone.utc).strftime(
-            "%Y-%m-%d %H:%M:%S")+R,
-        WH+" DATA: "+last_update+R,
-        WH+f" ROTATION: {rotation:.1f}°"+R
+        C_LIGHT + " ▓ LAND" + RESET,
+        C_BLUE + " ~ OCEANS" + RESET,
+        C_ORANGE + " ▲ FIRES" + RESET,
+        C_BROWN + " ◆ EARTHQUAKES" + RESET,
+        C_CYAN + " ■ FLOODS" + RESET,
+        C_CYAN + "------------------------------" + RESET,
+        C_WHITE + " UTC: " + datetime.now(
+            timezone.utc
+        ).strftime("%H:%M:%S") + RESET,
+        C_WHITE + " DATA: " + last_update + RESET,
+        C_WHITE + f" ROTATION: {rotation:.1f}°" + RESET
     ])
 
     for error in errors:
-        lines.append(YELLOW+" ! "+error+R)
+        lines.append(C_YELLOW + "! " + error + RESET)
 
     lines.extend([
         "",
-        GREEN+B+" ● GLOBAL MONITOR ACTIVE"+R,
-        GR+" CTRL+C TO EXIT"+R
+        C_LIGHT + BOLD + " ● MONITOR ACTIVE" + RESET,
+        C_GRAY + " CTRL+C TO EXIT" + RESET
     ])
 
     return lines
 
-# ============================================================
-# STABLE TERMINAL DISPLAY
-# ============================================================
+
+# =====================================================
+# DISPLAY
+# =====================================================
 
 def draw(lines):
     sys.stdout.write("\033[H")
 
     for line in lines:
-        sys.stdout.write(line+"\033[K\n")
+        sys.stdout.write(line + "\033[K\n")
 
     sys.stdout.write("\033[J")
     sys.stdout.flush()
 
-# ============================================================
-# MAIN ENGINE
-# ============================================================
+
+# =====================================================
+# MAIN
+# =====================================================
 
 def main():
     global rotation
@@ -564,36 +499,40 @@ def main():
     sys.stdout.flush()
 
     try:
-        print(CY+B+"WORLD MAP 5.0 INITIALIZING..."+R)
+        print(C_CYAN + BOLD + "INITIALIZING WORLD MAP 6.0..." + RESET)
 
-        load_geography()
-        update_data()
+        load_world()
+        refresh_data()
 
-        last_fetch = time.time()
+        last_refresh = time.time()
 
         while True:
 
-            if time.time() - last_fetch >= 300:
-                update_data()
-                last_fetch = time.time()
+            if time.time() - last_refresh >= 300:
+                refresh_data()
+                last_refresh = time.time()
 
-            rotation = (rotation + 0.45) % 360
+            rotation = (rotation + 0.5) % 360
 
-            draw(build_screen())
+            draw(build_dashboard())
 
-            time.sleep(0.35)
+            time.sleep(0.4)
 
     except KeyboardInterrupt:
         pass
 
-    except Exception as e:
-        sys.stdout.write("\033[?25h")
-        print(OR+B+"SYSTEM ERROR: "+str(e)+R)
+    except Exception as error:
+        print(
+            C_ORANGE + BOLD +
+            "SYSTEM ERROR: " + str(error) +
+            RESET
+        )
 
     finally:
-        sys.stdout.write("\033[?25h\033[2J\033[H")
+        sys.stdout.write("\033[?25h")
         sys.stdout.flush()
-        print(CY+B+"WORLD MAP OFFLINE"+R)
+        print(C_CYAN + BOLD + "WORLD MAP STOPPED" + RESET)
+
 
 if __name__ == "__main__":
     main()
