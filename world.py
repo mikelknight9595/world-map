@@ -1,92 +1,121 @@
 
+
 import os
 import sys
-import math
 import time
+import math
 import json
 import urllib.request
-import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
-# ==========================================
-# GLOBAL EARTH MONITOR - iSH EDITION
-# ==========================================
+# ==========================================================
+# WORLD MAP | GLOBAL EARTH MONITOR 2.0
+# TRUE ORTHOGRAPHIC ROTATING GLOBE
+# ==========================================================
 
-BLUE = "\033[94m"
-CYAN = "\033[96m"
-ORANGE = "\033[38;5;208m"
-BROWN = "\033[38;5;130m"
-GREEN = "\033[92m"
-WHITE = "\033[97m"
-GRAY = "\033[90m"
-YELLOW = "\033[93m"
-RED = "\033[91m"
 RESET = "\033[0m"
 BOLD = "\033[1m"
+DIM = "\033[2m"
 
-WIDTH = 65
-HEIGHT = 29
-ROTATION_SPEED = 0.035
-REFRESH_SECONDS = 300
+BLUE = "\033[38;5;33m"
+DEEPBLUE = "\033[38;5;17m"
+CYAN = "\033[38;5;51m"
+GREEN = "\033[38;5;70m"
+LANDLIGHT = "\033[38;5;114m"
+ORANGE = "\033[38;5;208m"
+BROWN = "\033[38;5;130m"
+WHITE = "\033[97m"
+GRAY = "\033[38;5;240m"
+YELLOW = "\033[38;5;226m"
+
+# Globe dimensions. Terminal characters are taller than wide.
+W = 55
+H = 27
 
 rotation = 0.0
 fires = []
-earthquakes = []
+quakes = []
 floods = []
-last_update = "Waiting for data..."
+last_update = "CONNECTING"
 errors = []
 
-# Simplified geographic silhouettes, longitude/latitude.
+# Geographic continent outlines (longitude, latitude).
 LAND = [
-[(-168,70),(-140,72),(-125,60),(-130,48),(-118,32),
- (-105,22),(-97,17),(-82,25),(-80,35),(-65,48),
- (-55,55),(-80,70),(-110,75),(-140,73)],
-
-[(-81,12),(-70,8),(-50,-5),(-42,-23),(-52,-40),
- (-68,-55),(-77,-35),(-80,-10)],
-
-[(-18,36),(5,37),(30,31),(42,12),(50,-10),
- (38,-35),(18,-35),(5,-20),(-10,0),(-17,20)],
-
-[(-10,36),(-5,55),(10,70),(35,72),(60,60),
- (80,55),(100,60),(130,50),(150,45),(160,60),
- (180,65),(170,45),(145,35),(125,20),(110,5),
- (100,0),(80,10),(65,25),(50,30),(35,35),
- (20,40),(10,45)],
-
-[(112,-11),(130,-10),(153,-25),(145,-40),
- (125,-35),(114,-25)],
-
-[(-50,60),(-40,65),(-25,70),(-35,82),(-55,80)],
-
-[(45,-13),(50,-15),(49,-25),(44,-23)],
-
-[(130,32),(140,35),(145,43),(138,46)],
+[
+(-168,70),(-150,72),(-135,65),(-130,55),
+(-125,48),(-124,40),(-117,32),(-108,23),
+(-98,17),(-90,15),(-83,9),(-78,20),
+(-80,28),(-75,35),(-65,44),(-55,50),
+(-60,58),(-80,65),(-100,72),(-125,75),
+(-150,73)
+],
+[
+(-81,12),(-75,8),(-70,-5),(-65,-15),
+(-60,-25),(-55,-35),(-68,-55),(-75,-45),
+(-80,-25),(-80,-5)
+],
+[
+(-17,36),(-5,37),(10,36),(25,32),
+(35,25),(43,12),(50,5),(42,-10),
+(35,-25),(25,-35),(15,-35),(5,-28),
+(-5,-15),(-15,0),(-17,20)
+],
+[
+(-10,36),(-10,50),(-5,58),(10,65),
+(25,70),(40,68),(55,60),(75,58),
+(90,60),(110,55),(125,50),(140,55),
+(160,60),(180,65),(170,48),(155,42),
+(140,35),(130,25),(120,15),(110,5),
+(100,0),(90,8),(80,15),(65,25),
+(50,30),(35,35),(20,40),(10,45)
+],
+[
+(112,-11),(130,-10),(145,-15),(153,-25),
+(150,-38),(135,-43),(118,-35),(112,-22)
+],
+[
+(-52,59),(-45,60),(-30,65),(-20,72),
+(-35,82),(-55,80)
+],
+[
+(44,-13),(50,-15),(49,-25),(44,-23)
+],
+[
+(130,32),(140,35),(145,42),(138,46)
+]
 ]
 
-def inside_polygon(lon, lat, polygon):
-    inside = False
-    j = len(polygon) - 1
-    for i in range(len(polygon)):
-        xi, yi = polygon[i]
-        xj, yj = polygon[j]
-        if ((yi > lat) != (yj > lat)):
-            cross = (xj-xi)*(lat-yi)/(yj-yi+0.000001)+xi
-            if lon < cross:
-                inside = not inside
-        j = i
-    return inside
+def clear():
+    os.system("clear")
 
-def is_land(lon, lat):
-    return any(inside_polygon(lon, lat, p) for p in LAND)
+def inside(lon, lat, poly):
+    result = False
+    j = len(poly)-1
+
+    for i in range(len(poly)):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+
+        if (yi > lat) != (yj > lat):
+            cross = (xj-xi)*(lat-yi)/(yj-yi+1e-12)+xi
+            if lon < cross:
+                result = not result
+
+        j = i
+
+    return result
+
+def land_at(lon, lat):
+    return any(inside(lon, lat, p) for p in LAND)
 
 def fetch(url):
-    req = urllib.request.Request(
+    request = urllib.request.Request(
         url,
-        headers={"User-Agent": "ISH-Global-Earth-Monitor/1.0"}
+        headers={"User-Agent": "WorldMapEarthMonitor/2.0"}
     )
-    with urllib.request.urlopen(req, timeout=15) as response:
+
+    with urllib.request.urlopen(request, timeout=12) as response:
         return response.read()
 
 def get_fires():
@@ -95,210 +124,327 @@ def get_fires():
             "https://eonet.gsfc.nasa.gov/api/v3/events"
             "?category=wildfires&status=open&limit=100"
         )
+
         data = json.loads(fetch(url))
         result = []
 
         for event in data.get("events", []):
             for geo in event.get("geometry", []):
-                coords = geo.get("coordinates", [])
-                if len(coords) >= 2 and isinstance(coords[0], (int, float)):
+                c = geo.get("coordinates", [])
+
+                if len(c) >= 2 and isinstance(c[0], (int,float)):
                     result.append((
-                        float(coords[0]),
-                        float(coords[1]),
+                        float(c[0]),
+                        float(c[1]),
                         event.get("title", "Wildfire")
                     ))
                     break
+
         return result
+
     except Exception:
-        errors.append("Wildfire feed unavailable")
+        errors.append("NASA FIRE FEED OFFLINE")
         return []
 
-def get_earthquakes():
+def get_quakes():
     try:
         url = (
-            "https://earthquake.usgs.gov/earthquakes/feed/v1.0/"
-            "summary/all_day.geojson"
+            "https://earthquake.usgs.gov/earthquakes/feed/"
+            "v1.0/summary/all_day.geojson"
         )
+
         data = json.loads(fetch(url))
         result = []
 
-        for feature in data.get("features", []):
-            coords = feature["geometry"]["coordinates"]
-            props = feature["properties"]
+        for item in data.get("features", []):
+            c = item["geometry"]["coordinates"]
+            p = item["properties"]
+
             result.append((
-                float(coords[0]),
-                float(coords[1]),
-                props.get("mag") or 0,
-                props.get("place") or "Unknown location"
+                float(c[0]),
+                float(c[1]),
+                float(p.get("mag") or 0),
+                p.get("place") or "Unknown"
             ))
+
         return result
+
     except Exception:
-        errors.append("Earthquake feed unavailable")
+        errors.append("USGS EARTHQUAKE FEED OFFLINE")
         return []
 
 def get_floods():
     try:
-        url = "https://www.gdacs.org/xml/rss.xml"
-        raw = fetch(url)
-        root = ET.fromstring(raw)
+        root = ET.fromstring(
+            fetch("https://www.gdacs.org/xml/rss.xml")
+        )
+
         result = []
 
         for item in root.findall(".//item"):
             title = item.findtext("title", "")
+
             if "flood" not in title.lower():
                 continue
 
-            point = None
             for child in item:
-                if child.tag.endswith("point"):
-                    point = child.text
+                if child.tag.endswith("point") and child.text:
+                    parts = child.text.split()
+
+                    if len(parts) >= 2:
+                        result.append((
+                            float(parts[1]),
+                            float(parts[0]),
+                            title
+                        ))
                     break
 
-            if point:
-                parts = point.split()
-                if len(parts) >= 2:
-                    lat, lon = float(parts[0]), float(parts[1])
-                    result.append((lon, lat, title))
-
         return result
+
     except Exception:
-        errors.append("Flood feed unavailable")
+        errors.append("GDACS FLOOD FEED OFFLINE")
         return []
 
-def update_data():
-    global fires, earthquakes, floods, last_update, errors
-    errors = []
+def update():
+    global fires, quakes, floods, last_update, errors
 
+    errors = []
     fires = get_fires()
-    earthquakes = get_earthquakes()
+    quakes = get_quakes()
     floods = get_floods()
 
-    last_update = datetime.now().strftime("%H:%M:%S UTC")
+    last_update = datetime.now(timezone.utc).strftime(
+        "%H:%M:%S UTC"
+    )
 
-def project(lon, lat):
-    lon = math.radians(lon - rotation)
+# ----------------------------------------------------------
+# REAL SPHERICAL PROJECTION
+# ----------------------------------------------------------
+
+def surface_point(px, py, rx, ry):
+    x = (px-W/2)/rx
+    y = (H/2-py)/ry
+
+    d = x*x+y*y
+
+    if d > 1:
+        return None
+
+    z = math.sqrt(max(0, 1-d))
+
+    lat = math.asin(max(-1,min(1,y)))
+
+    lon = math.atan2(x,z)+math.radians(rotation)
+
+    lon = (lon+math.pi)%(2*math.pi)-math.pi
+
+    return math.degrees(lon), math.degrees(lat), x, y, z
+
+def project(lon, lat, rx, ry):
+    lon = math.radians(lon-rotation)
     lat = math.radians(lat)
 
-    x = math.cos(lat) * math.sin(lon)
-    y = -math.sin(lat)
-    z = math.cos(lat) * math.cos(lon)
+    x = math.cos(lat)*math.sin(lon)
+    y = math.sin(lat)
+    z = math.cos(lat)*math.cos(lon)
 
     if z <= 0:
         return None
 
-    sx = int(WIDTH/2 + x * (WIDTH/2-2))
-    sy = int(HEIGHT/2 + y * (HEIGHT/2-1))
+    sx = int(round(W/2+x*rx))
+    sy = int(round(H/2-y*ry))
 
     return sx, sy
 
-def render_globe():
-    grid = [[(" ", RESET) for _ in range(WIDTH)]
-            for _ in range(HEIGHT)]
+# ----------------------------------------------------------
+# SPHERE RENDERER
+# ----------------------------------------------------------
 
-    # Draw spherical surface and geographic land
-    for y in range(HEIGHT):
-        for x in range(WIDTH):
-            nx = (x-WIDTH/2)/(WIDTH/2-2)
-            ny = (y-HEIGHT/2)/(HEIGHT/2-1)
+def render():
+    rx = W/2-2
+    ry = H/2-1
 
-            d = nx*nx + ny*ny
+    pixels = [
+        [(" ", RESET) for _ in range(W)]
+        for _ in range(H)
+    ]
 
-            if d > 1:
+    ramp = " .,:-~=+*#%@"
+
+    for py in range(H):
+        for px in range(W):
+
+            point = surface_point(px, py, rx, ry)
+
+            if point is None:
                 continue
 
-            z = math.sqrt(1-d)
-            lat = math.degrees(math.asin(-ny))
-            lon = math.degrees(math.atan2(nx, z)) + rotation
-            lon = (lon+180) % 360 - 180
+            lon, lat, x, y, z = point
 
-            if is_land(lon, lat):
-                grid[y][x] = ("▓", GREEN)
+            # Land and ocean
+            land = land_at(lon,lat)
+
+            # Simulated sunlight for depth and curvature
+            light = max(0, min(1, 0.30+0.70*z))
+
+            # Geographic grid
+            lat_line = abs(lat/15-round(lat/15)) < 0.025
+            lon_line = abs(
+                ((lon+180)%15)-7.5
+            ) < 0.35
+
+            # Subtle texture based on sphere coordinates
+            texture = (
+                math.sin(math.radians(lon*4)) *
+                math.cos(math.radians(lat*5))
+            )
+
+            if land:
+                if light > 0.72:
+                    color = LANDLIGHT
+                else:
+                    color = GREEN
+
+                glyph = "▓" if texture > -0.1 else "▒"
+
             else:
-                grid[y][x] = ("·", BLUE)
+                if light > 0.70:
+                    color = BLUE
+                    glyph = "~"
+                elif light > 0.35:
+                    color = DEEPBLUE
+                    glyph = "·"
+                else:
+                    color = DEEPBLUE
+                    glyph = "."
 
-    # Add live event markers
-    def mark(lon, lat, symbol, color):
-        pos = project(lon, lat)
-        if pos:
-            x, y = pos
-            if 0 <= x < WIDTH and 0 <= y < HEIGHT:
-                grid[y][x] = (symbol, color)
+            # Latitude and longitude lines
+            if lat_line or lon_line:
+                color = CYAN
+                glyph = "·"
 
-    for lon, lat, title in floods:
-        mark(lon, lat, "■", CYAN)
+            # Curved illuminated edge
+            if z < 0.12:
+                color = CYAN
+                glyph = "░"
 
-    for lon, lat, mag, place in earthquakes:
-        mark(lon, lat, "◆", BROWN)
+            pixels[py][px] = (glyph,color)
 
-    for lon, lat, title in fires:
-        mark(lon, lat, "▲", ORANGE)
+    # Plot disaster locations ON THE SPHERE
+    def marker(lon,lat,glyph,color):
+        p = project(lon,lat,rx,ry)
 
-    # Globe border and output
-    output = []
-    for row in grid:
+        if p:
+            x,y = p
+
+            if 0 <= x < W and 0 <= y < H:
+                pixels[y][x] = (glyph,color)
+
+    for lon,lat,title in floods:
+        marker(lon,lat,"■",CYAN)
+
+    for lon,lat,mag,place in quakes:
+        marker(lon,lat,"◆",BROWN)
+
+    for lon,lat,title in fires:
+        marker(lon,lat,"▲",ORANGE)
+
+    # Sphere outline
+    for py in range(H):
+        for px in range(W):
+            if pixels[py][px][0] == " ":
+                continue
+
+            if (
+                (px-W/2)**2/rx**2 +
+                (py-H/2)**2/ry**2
+            ) > 0.90:
+                pixels[py][px] = ("●",CYAN)
+
+    lines = []
+
+    for row in pixels:
         line = ""
-        for char, color in row:
-            line += color + char
-        output.append("       " + line + RESET)
+        for glyph,color in row:
+            line += color+glyph
+        lines.append("   "+line+RESET)
 
-    return "\n".join(output)
+    return "\n".join(lines)
+
+# ----------------------------------------------------------
+# MONITORING DASHBOARD
+# ----------------------------------------------------------
 
 def dashboard():
     now = datetime.now(timezone.utc)
 
-    print(CYAN + BOLD)
-    print("╔══════════════════════════════════════════════════════════════╗")
-    print("║                 GLOBAL EARTH MONITOR                         ║")
-    print("║                 LIVE PLANET TRACKING                         ║")
-    print("╚══════════════════════════════════════════════════════════════╝")
+    print(CYAN+BOLD)
+    print("╔═══════════════════════════════════════════════════════╗")
+    print("║          WORLD MAP // EARTH INTELLIGENCE              ║")
+    print("║               GLOBAL MONITORING SYSTEM                ║")
+    print("╚═══════════════════════════════════════════════════════╝")
     print(RESET)
 
-    print(render_globe())
+    print(render())
 
     print()
-    print(CYAN + "  ┌──────────────────── LIVE EVENT TRACKER ──────────────────┐")
+    print(CYAN+BOLD+"  ┌──────────── GLOBAL EVENT MONITOR ────────────┐"+RESET)
+
+    print(ORANGE+f"  ▲ WILDFIRES:      {len(fires)}"+RESET)
+    print(BROWN+f"  ◆ EARTHQUAKES:    {len(quakes)}"+RESET)
+    print(CYAN+f"  ■ FLOOD ALERTS:   {len(floods)}"+RESET)
+
+    print(CYAN+"  └─────────────────────────────────────────────┘"+RESET)
+
+    print(WHITE+f"  UTC: {now.strftime('%Y-%m-%d %H:%M:%S')}")
+    print(f"  DATA UPDATED: {last_update}")
+    print(f"  ROTATION: {rotation%360:.1f} DEGREES")
     print(RESET)
 
-    print(ORANGE + f"  ▲ ACTIVE WILDFIRES:  {len(fires)}" + RESET)
-    print(BROWN + f"  ◆ EARTHQUAKES TODAY: {len(earthquakes)}" + RESET)
-    print(CYAN + f"  ■ FLOOD ALERTS:      {len(floods)}" + RESET)
-    print(BLUE + "  · OCEANS / WATER" + RESET)
-    print(GREEN + "  ▓ LAND / CONTINENTS" + RESET)
+    for error in errors:
+        print(YELLOW+"  ! "+error+RESET)
 
-    print(CYAN + "  └──────────────────────────────────────────────────────────┘")
-    print(WHITE + f"  DATA REFRESHED: {last_update}")
-    print(f"  UTC CLOCK:      {now.strftime('%Y-%m-%d %H:%M:%S')}")
-    print(f"  GLOBE ROTATION: {rotation % 360:.1f}°")
-    print(f"  NEXT DATA UPDATE: {REFRESH_SECONDS} SECONDS")
-    print(RESET)
+    print(GREEN+BOLD+"  ● GLOBAL MONITOR ACTIVE"+RESET)
+    print(GRAY+"  CTRL+C TO EXIT"+RESET)
 
-    if errors:
-        for error in errors:
-            print(YELLOW + "  ! " + error + RESET)
-
-    print(GREEN + "  GLOBAL MONITOR ONLINE" + RESET)
-    print(WHITE + "  CTRL+C TO EXIT" + RESET)
+# ----------------------------------------------------------
+# MAIN ENGINE
+# ----------------------------------------------------------
 
 def main():
     global rotation
 
-    last_fetch = 0
+    clear()
+    print(CYAN+BOLD+"INITIALIZING EARTH MONITOR..."+RESET)
+
+    update()
+
+    last_fetch = time.time()
 
     try:
         while True:
-            if time.time() - last_fetch >= REFRESH_SECONDS:
-                update_data()
+
+            # Refresh feeds every five minutes
+            if time.time()-last_fetch >= 300:
+                update()
                 last_fetch = time.time()
 
-            os.system("clear")
-            dashboard()
+            # Move globe continuously
+            rotation = (rotation+1.2)%360
 
-            rotation = (rotation + ROTATION_SPEED) % 360
+            # Redraw same terminal screen to reduce flicker
+            sys.stdout.write("\033[H")
+            dashboard()
+            sys.stdout.flush()
+
             time.sleep(0.12)
 
     except KeyboardInterrupt:
-        os.system("clear")
-        print(CYAN + BOLD + "GLOBAL EARTH MONITOR OFFLINE" + RESET)
+        clear()
+        print(CYAN+BOLD)
+        print("EARTH MONITOR SHUTDOWN")
+        print("GLOBAL SYSTEM OFFLINE")
+        print(RESET)
 
 if __name__ == "__main__":
     main()
